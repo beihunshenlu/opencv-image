@@ -62,7 +62,7 @@
       ]
     },
     "configuration": [
-        {
+      {
         "title": "Extension Debug",
         "properties": {
           "conf.settingsEditor.debugSettings": {
@@ -70,13 +70,13 @@
             "order": 1,
             "description": "Specify extension debugging",
             "properties": {
-              "prop1":{
+              "prop1": {
                 "type": "boolean",
                 "description": "Print debugging text to debug console"
               }
             },
             "additionalProperties": false,
-            "default":{
+            "default": {
               "prop1": false
             }
           }

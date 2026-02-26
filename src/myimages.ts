@@ -210,9 +210,11 @@ class MyImage{
                     this.imageSaved = true;
 
                     printToConsole("Create HTML webview");
-                    const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two);
+                    const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
+                        enableScripts: true
+                    });
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true);
                 }else if(viewImage){
                     printToConsole("convert array to opencv image");
                     let imageSrc = cv.matFromArray(this.rows, this.cols, this.type, imageArray);
@@ -230,15 +232,21 @@ class MyImage{
                     printToConsole("Setting opencv image to jimp");
                     new Jimp({width: this.cols, height: this.rows, data: Buffer.from(imageSrc.data)}).write(this.imagePath.fsPath);
                     this.imageSaved = true;
-                    printToConsole("Show image");
-                    this.showImage();
+                    printToConsole("Create HTML webview");
+                    const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
+                        enableScripts: true
+                    });
+                    printToConsole("Setting HTML to webview");
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false);
                     printToConsole("delete opencv image");
                     imageSrc.delete();
                 }else if(viewMat){
                     printToConsole("Create HTML webview");
-                    const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two);
+                    const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
+                        enableScripts: true
+                    });
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false, true);
                 }
             }catch(e: any){
                 if('message' in e){
@@ -250,27 +258,44 @@ class MyImage{
         }
     }
 
-    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean): string{
+    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean, showMatrix: boolean): string{
         let tablesString = "";
-        
-        tablesString += "<table><thead><tr><th>#</th><th>" + Array.from({length: this.cols}, (value, index) => index).join("</th><th>") + "</th></tr></thead><tbody>";
-        
-        for(var j = 0; j < this.rows; j++){
-            const currentRawStartIndex = j*this.cols;
-            const currentRawEndIndex = currentRawStartIndex + this.cols*this.numberOfChannels;
-            let rowElements = [];
-            for(var i = currentRawStartIndex; i < currentRawEndIndex; i += this.numberOfChannels){
-                rowElements.push(dataBuffer.slice(i, i+this.numberOfChannels).join(','));
-            }
-            tablesString += '<tr><th>' + j + '</th><td>' + rowElements.join("</td><td>") + "</td></tr>";
-        }
 
-        tablesString += "</tbody></table>";
-        //vscode.debug.activeDebugConsole.appendLine();
+        if(showMatrix){
+            tablesString += "<table><thead><tr><th>#</th><th>" + Array.from({length: this.cols}, (value, index) => index).join("</th><th>") + "</th></tr></thead><tbody>";
+
+            for(var j = 0; j < this.rows; j++){
+                const currentRawStartIndex = j*this.cols;
+                const currentRawEndIndex = currentRawStartIndex + this.cols*this.numberOfChannels;
+                let rowElements = [];
+                for(var i = currentRawStartIndex; i < currentRawEndIndex; i += this.numberOfChannels){
+                    rowElements.push(dataBuffer.slice(i, i+this.numberOfChannels).join(','));
+                }
+                tablesString += '<tr><th>' + j + '</th><td>' + rowElements.join("</td><td>") + "</td></tr>";
+            }
+
+            tablesString += "</tbody></table>";
+        }
     
         let imageTag = "";
         if(showImage){
-            imageTag = `<h1>Image</h1><img src="${imgUri}"/>`;
+            imageTag = `<h1>Image</h1>
+            <div class="zoom-toolbar">
+                <button id="zoom-out" type="button">-</button>
+                <button id="zoom-in" type="button">+</button>
+                <button id="zoom-reset" type="button">100%</button>
+                <span id="zoom-label">100%</span>
+            </div>
+            <div class="image-wrapper">
+                <img id="mat-image" src="${imgUri}"/>
+            </div>`;
+        }
+
+        let matrixTag = "";
+        if(showMatrix){
+            matrixTag = `<h1>Image Matrix</h1>
+            <p style="font-size:160%;">Image is ${this.rows}x${this.cols}x${this.numberOfChannels}</p>
+            ${tablesString}`;
         }
 
         let result = `<!DOCTYPE html>
@@ -280,6 +305,48 @@ class MyImage{
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>Display image matrix</title>
             <style>
+                body {
+                    padding-bottom: 56px;
+                }
+                .image-wrapper {
+                    display: inline-block;
+                    border: 1px solid var(--vscode-tree-tableColumnsBorder);
+                    overflow: auto;
+                    max-width: 100%;
+                    max-height: 72vh;
+                }
+                #mat-image {
+                    display: block;
+                    max-width: none;
+                    transform-origin: top left;
+                }
+                .zoom-toolbar {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    margin-bottom: 8px;
+                }
+                .zoom-toolbar button {
+                    border: 1px solid var(--vscode-tree-tableColumnsBorder);
+                    background: var(--vscode-button-background);
+                    color: var(--vscode-button-foreground);
+                    padding: 2px 8px;
+                    cursor: pointer;
+                }
+                .zoom-toolbar span {
+                    min-width: 56px;
+                }
+                .pixel-footer {
+                    position: fixed;
+                    left: 12px;
+                    bottom: 12px;
+                    z-index: 10;
+                    padding: 6px 10px;
+                    border: 1px solid var(--vscode-tree-tableColumnsBorder);
+                    background: var(--vscode-editor-background);
+                    color: var(--vscode-editor-foreground);
+                    font-size: 13px;
+                }
                 table {
                     font-size: 125%;
                     white-space: nowrap;
@@ -330,9 +397,102 @@ class MyImage{
         </head>
         <body>
             ${imageTag}
-            <h1>Image Matrix</h1>
-            <p style="font-size:160%;">Image is ${this.rows}x${this.cols}x${this.numberOfChannels}</p>
-            ${tablesString}
+            ${matrixTag}
+            <canvas id="pixel-canvas" style="display:none;"></canvas>
+            <div id="pixel-value" class="pixel-footer">Pixel: -</div>
+            <script>
+                (function () {
+                    const channels = ${this.numberOfChannels};
+                    const image = document.getElementById('mat-image');
+                    const canvas = document.getElementById('pixel-canvas');
+                    const footer = document.getElementById('pixel-value');
+                    const wrapper = document.querySelector('.image-wrapper');
+                    const zoomInBtn = document.getElementById('zoom-in');
+                    const zoomOutBtn = document.getElementById('zoom-out');
+                    const zoomResetBtn = document.getElementById('zoom-reset');
+                    const zoomLabel = document.getElementById('zoom-label');
+
+                    if (!image || !canvas || !footer || !wrapper) {
+                        return;
+                    }
+
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) {
+                        return;
+                    }
+
+                    let scale = 1;
+                    const minScale = 0.1;
+                    const maxScale = 20;
+                    const step = 0.1;
+
+                    function applyZoom(nextScale) {
+                        scale = Math.max(minScale, Math.min(maxScale, nextScale));
+                        image.style.transform = 'scale(' + scale + ')';
+                        if (zoomLabel) {
+                            zoomLabel.textContent = Math.round(scale * 100) + '%';
+                        }
+                    }
+
+                    image.addEventListener('load', function () {
+                        canvas.width = image.naturalWidth;
+                        canvas.height = image.naturalHeight;
+                        ctx.drawImage(image, 0, 0);
+                        applyZoom(1);
+                    });
+
+                    if (zoomInBtn) {
+                        zoomInBtn.addEventListener('click', function () {
+                            applyZoom(scale + step);
+                        });
+                    }
+                    if (zoomOutBtn) {
+                        zoomOutBtn.addEventListener('click', function () {
+                            applyZoom(scale - step);
+                        });
+                    }
+                    if (zoomResetBtn) {
+                        zoomResetBtn.addEventListener('click', function () {
+                            applyZoom(1);
+                        });
+                    }
+
+                    wrapper.addEventListener('wheel', function (event) {
+                        if (!event.ctrlKey) {
+                            return;
+                        }
+
+                        event.preventDefault();
+                        const delta = event.deltaY < 0 ? step : -step;
+                        applyZoom(scale + delta);
+                    }, { passive: false });
+
+                    image.addEventListener('mousemove', function (event) {
+                        if (canvas.width === 0 || canvas.height === 0) {
+                            return;
+                        }
+
+                        const rect = image.getBoundingClientRect();
+                        const scaleX = image.naturalWidth / rect.width;
+                        const scaleY = image.naturalHeight / rect.height;
+                        const x = Math.max(0, Math.min(image.naturalWidth - 1, Math.floor((event.clientX - rect.left) * scaleX)));
+                        const y = Math.max(0, Math.min(image.naturalHeight - 1, Math.floor((event.clientY - rect.top) * scaleY)));
+                        const pixel = ctx.getImageData(x, y, 1, 1).data;
+
+                        if (channels === 1) {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') Gray: ' + pixel[0];
+                        } else if (channels === 3) {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGB: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2];
+                        } else {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGBA: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2] + ', ' + pixel[3];
+                        }
+                    });
+
+                    image.addEventListener('mouseleave', function () {
+                        footer.textContent = 'Pixel: -';
+                    });
+                })();
+            </script>
         </body>
         </html>`;
 
@@ -415,4 +575,3 @@ class MyImage{
         }
     }
 }
-
