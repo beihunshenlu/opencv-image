@@ -333,6 +333,9 @@ class MyImage{
                     max-width: none;
                     transform-origin: top left;
                     -webkit-user-drag: none;
+                    image-rendering: -moz-crisp-edges;
+                    image-rendering: pixelated;
+                    image-rendering: crisp-edges;
                 }
                 .zoom-toolbar {
                     display: flex;
@@ -436,7 +439,7 @@ class MyImage{
 
                     let scale = 1;
                     const minScale = 0.1;
-                    const maxScale = 20;
+                    const maxScale = 70;
                     const step = 0.1;
                     let offsetX = 0;
                     let offsetY = 0;
@@ -564,8 +567,11 @@ class MyImage{
 
                     stage.addEventListener('wheel', function (event) {
                         event.preventDefault();
-                        const delta = event.deltaY < 0 ? step : -step;
-                        applyZoom(scale + delta, event.clientX, event.clientY);
+                        const wheelDelta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+                        const ticks = Math.max(1, Math.abs(wheelDelta) / 100);
+                        const zoomFactor = Math.pow(1.1, ticks);
+                        const nextScale = wheelDelta < 0 ? scale * zoomFactor : scale / zoomFactor;
+                        applyZoom(nextScale, event.clientX, event.clientY);
                     }, { passive: false });
 
                     stage.addEventListener('mousedown', function (event) {
