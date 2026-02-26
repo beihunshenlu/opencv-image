@@ -22,7 +22,10 @@
     "debug"
   ],
   "activationEvents": [
-    "onDebug"
+    "onDebug",
+    "onCommand:opencv-image.image",
+    "onCommand:opencv-image.imageandmatrix",
+    "onCommand:opencv-image.matrix"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -45,24 +48,24 @@
     "menus": {
       "debug/variables/context": [
         {
-          "when": "resourceLangId == cpp",
+          "when": "inDebugMode",
           "command": "opencv-image.image",
           "group": "3_compare"
         },
         {
-          "when": "resourceLangId == cpp",
+          "when": "inDebugMode",
           "command": "opencv-image.imageandmatrix",
           "group": "3_compare"
         },
         {
-          "when": "resourceLangId == cpp",
+          "when": "inDebugMode",
           "command": "opencv-image.matrix",
           "group": "3_compare"
         }
       ]
     },
     "configuration": [
-      {
+        {
         "title": "Extension Debug",
         "properties": {
           "conf.settingsEditor.debugSettings": {
@@ -70,13 +73,13 @@
             "order": 1,
             "description": "Specify extension debugging",
             "properties": {
-              "prop1": {
+              "prop1":{
                 "type": "boolean",
                 "description": "Print debugging text to debug console"
               }
             },
             "additionalProperties": false,
-            "default": {
+            "default":{
               "prop1": false
             }
           }

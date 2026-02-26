@@ -276,17 +276,17 @@ class MyImage{
 
             tablesString += "</tbody></table>";
         }
-    
+
         let imageTag = "";
         if(showImage){
             imageTag = `<h1>Image</h1>
             <div class="zoom-toolbar">
                 <button id="zoom-out" type="button">-</button>
                 <button id="zoom-in" type="button">+</button>
-                <button id="zoom-reset" type="button">100%</button>
+                <button id="zoom-reset" type="button">Reset</button>
                 <span id="zoom-label">100%</span>
             </div>
-            <div class="image-wrapper">
+            <div class="image-stage" id="image-stage">
                 <img id="mat-image" src="${imgUri}"/>
             </div>`;
         }
@@ -306,19 +306,33 @@ class MyImage{
             <title>Display image matrix</title>
             <style>
                 body {
-                    padding-bottom: 56px;
+                    margin: 0;
+                    padding: 0 0 56px 0;
                 }
-                .image-wrapper {
-                    display: inline-block;
+                h1 {
+                    margin: 10px 0;
+                }
+                .image-stage {
+                    position: relative;
+                    width: calc(100vw - 24px);
+                    height: calc(100vh - 180px);
+                    min-height: 320px;
                     border: 1px solid var(--vscode-tree-tableColumnsBorder);
-                    overflow: auto;
-                    max-width: 100%;
-                    max-height: 72vh;
+                    overflow: hidden;
+                    background: var(--vscode-editor-background);
+                    cursor: grab;
+                    user-select: none;
+                }
+                .image-stage.dragging {
+                    cursor: grabbing;
                 }
                 #mat-image {
-                    display: block;
+                    position: absolute;
+                    top: 0;
+                    left: 0;
                     max-width: none;
                     transform-origin: top left;
+                    -webkit-user-drag: none;
                 }
                 .zoom-toolbar {
                     display: flex;
@@ -375,7 +389,6 @@ class MyImage{
                     padding: 4px 5px;
                     text-align: center;
                 }
-                
                 table tbody th {
                     font-weight: 100;
                     font-style: italic;
@@ -404,15 +417,15 @@ class MyImage{
                 (function () {
                     const channels = ${this.numberOfChannels};
                     const image = document.getElementById('mat-image');
+                    const stage = document.getElementById('image-stage');
                     const canvas = document.getElementById('pixel-canvas');
                     const footer = document.getElementById('pixel-value');
-                    const wrapper = document.querySelector('.image-wrapper');
                     const zoomInBtn = document.getElementById('zoom-in');
                     const zoomOutBtn = document.getElementById('zoom-out');
                     const zoomResetBtn = document.getElementById('zoom-reset');
                     const zoomLabel = document.getElementById('zoom-label');
 
-                    if (!image || !canvas || !footer || !wrapper) {
+                    if (!image || !stage || !canvas || !footer) {
                         return;
                     }
 
@@ -425,20 +438,112 @@ class MyImage{
                     const minScale = 0.1;
                     const maxScale = 20;
                     const step = 0.1;
+                    let offsetX = 0;
+                    let offsetY = 0;
+                    let dragging = false;
+                    let dragStartX = 0;
+                    let dragStartY = 0;
 
-                    function applyZoom(nextScale) {
-                        scale = Math.max(minScale, Math.min(maxScale, nextScale));
-                        image.style.transform = 'scale(' + scale + ')';
+                    function clampOffsets() {
+                        const stageRect = stage.getBoundingClientRect();
+                        if (image.naturalWidth === 0 || image.naturalHeight === 0 || stageRect.width <= 0 || stageRect.height <= 0) {
+                            return;
+                        }
+
+                        const scaledWidth = image.naturalWidth * scale;
+                        const scaledHeight = image.naturalHeight * scale;
+
+                        if (scaledWidth <= stageRect.width) {
+                            offsetX = (stageRect.width - scaledWidth) / 2;
+                        } else {
+                            offsetX = Math.min(0, Math.max(stageRect.width - scaledWidth, offsetX));
+                        }
+
+                        if (scaledHeight <= stageRect.height) {
+                            offsetY = (stageRect.height - scaledHeight) / 2;
+                        } else {
+                            offsetY = Math.min(0, Math.max(stageRect.height - scaledHeight, offsetY));
+                        }
+                    }
+
+                    function updateTransform() {
+                        clampOffsets();
+                        image.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
                         if (zoomLabel) {
                             zoomLabel.textContent = Math.round(scale * 100) + '%';
                         }
                     }
 
+                    function fitImageToStage() {
+                        const stageRect = stage.getBoundingClientRect();
+                        if (stageRect.width <= 0 || stageRect.height <= 0 || image.naturalWidth === 0 || image.naturalHeight === 0) {
+                            return;
+                        }
+
+                        const fitScale = Math.min(stageRect.width / image.naturalWidth, stageRect.height / image.naturalHeight, 1);
+                        scale = Math.max(minScale, Math.min(maxScale, fitScale));
+                        offsetX = (stageRect.width - image.naturalWidth * scale) / 2;
+                        offsetY = (stageRect.height - image.naturalHeight * scale) / 2;
+                        updateTransform();
+                    }
+
+                    function applyZoom(nextScale, clientX, clientY) {
+                        const stageRect = stage.getBoundingClientRect();
+                        const clampedScale = Math.max(minScale, Math.min(maxScale, nextScale));
+                        if (clampedScale === scale) {
+                            return;
+                        }
+
+                        const centerX = typeof clientX === 'number' ? (clientX - stageRect.left) : stageRect.width / 2;
+                        const centerY = typeof clientY === 'number' ? (clientY - stageRect.top) : stageRect.height / 2;
+                        const imageX = (centerX - offsetX) / scale;
+                        const imageY = (centerY - offsetY) / scale;
+
+                        scale = clampedScale;
+                        offsetX = centerX - imageX * scale;
+                        offsetY = centerY - imageY * scale;
+                        updateTransform();
+                    }
+
+                    function showPixelValue(event) {
+                        if (canvas.width === 0 || canvas.height === 0) {
+                            return;
+                        }
+
+                        const stageRect = stage.getBoundingClientRect();
+                        const localX = event.clientX - stageRect.left;
+                        const localY = event.clientY - stageRect.top;
+                        const x = Math.floor((localX - offsetX) / scale);
+                        const y = Math.floor((localY - offsetY) / scale);
+
+                        if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight) {
+                            footer.textContent = 'Pixel: -';
+                            return;
+                        }
+
+                        const pixel = ctx.getImageData(x, y, 1, 1).data;
+                        if (channels === 1) {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') Gray: ' + pixel[0];
+                        } else if (channels === 3) {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGB: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2];
+                        } else {
+                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGBA: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2] + ', ' + pixel[3];
+                        }
+                    }
+
+                    image.addEventListener('dragstart', function (event) {
+                        event.preventDefault();
+                    });
+
                     image.addEventListener('load', function () {
                         canvas.width = image.naturalWidth;
                         canvas.height = image.naturalHeight;
                         ctx.drawImage(image, 0, 0);
-                        applyZoom(1);
+                        fitImageToStage();
+                    });
+
+                    window.addEventListener('resize', function () {
+                        fitImageToStage();
                     });
 
                     if (zoomInBtn) {
@@ -453,43 +558,56 @@ class MyImage{
                     }
                     if (zoomResetBtn) {
                         zoomResetBtn.addEventListener('click', function () {
-                            applyZoom(1);
+                            fitImageToStage();
                         });
                     }
 
-                    wrapper.addEventListener('wheel', function (event) {
-                        if (!event.ctrlKey) {
-                            return;
-                        }
-
+                    stage.addEventListener('wheel', function (event) {
                         event.preventDefault();
                         const delta = event.deltaY < 0 ? step : -step;
-                        applyZoom(scale + delta);
+                        applyZoom(scale + delta, event.clientX, event.clientY);
                     }, { passive: false });
 
-                    image.addEventListener('mousemove', function (event) {
-                        if (canvas.width === 0 || canvas.height === 0) {
+                    stage.addEventListener('mousedown', function (event) {
+                        if (event.button !== 0) {
+                            return;
+                        }
+                        dragging = true;
+                        dragStartX = event.clientX;
+                        dragStartY = event.clientY;
+                        stage.classList.add('dragging');
+                    });
+
+                    window.addEventListener('mousemove', function (event) {
+                        if (!dragging) {
                             return;
                         }
 
-                        const rect = image.getBoundingClientRect();
-                        const scaleX = image.naturalWidth / rect.width;
-                        const scaleY = image.naturalHeight / rect.height;
-                        const x = Math.max(0, Math.min(image.naturalWidth - 1, Math.floor((event.clientX - rect.left) * scaleX)));
-                        const y = Math.max(0, Math.min(image.naturalHeight - 1, Math.floor((event.clientY - rect.top) * scaleY)));
-                        const pixel = ctx.getImageData(x, y, 1, 1).data;
-
-                        if (channels === 1) {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') Gray: ' + pixel[0];
-                        } else if (channels === 3) {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGB: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2];
-                        } else {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGBA: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2] + ', ' + pixel[3];
-                        }
+                        const dx = event.clientX - dragStartX;
+                        const dy = event.clientY - dragStartY;
+                        dragStartX = event.clientX;
+                        dragStartY = event.clientY;
+                        offsetX += dx;
+                        offsetY += dy;
+                        updateTransform();
                     });
 
-                    image.addEventListener('mouseleave', function () {
-                        footer.textContent = 'Pixel: -';
+                    window.addEventListener('mouseup', function () {
+                        if (!dragging) {
+                            return;
+                        }
+                        dragging = false;
+                        stage.classList.remove('dragging');
+                    });
+
+                    stage.addEventListener('mousemove', function (event) {
+                        showPixelValue(event);
+                    });
+
+                    stage.addEventListener('mouseleave', function () {
+                        if (!dragging) {
+                            footer.textContent = 'Pixel: -';
+                        }
                     });
                 })();
             </script>
