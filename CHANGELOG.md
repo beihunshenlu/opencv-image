@@ -1,5 +1,10 @@
 # What's New?
 
+## 0.3.0
+
+Features Added:
+- 增加视图同步功能，若多个变量size相同，则开启功能后，对变量进行拖拽或缩放，其他相同size图像进行同步操作，保证显示的视图一致。
+
 ## 0.2.0
 
 Features Added:
