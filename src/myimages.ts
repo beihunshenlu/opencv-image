@@ -67,6 +67,9 @@ export class MyImagesHandler{
 }
 
 class MyImage{
+    private static openedPanels: Map<string, {panel: vscode.WebviewPanel, groupKey: string}> = new Map<string, {panel: vscode.WebviewPanel, groupKey: string}>();
+    private static panelCounter: number = 0;
+
     type: any = cv.CV_8U;
     flags: number = 0;
     dims: number = 0;
@@ -82,6 +85,68 @@ class MyImage{
     elementSize: number = 0;
     signed: boolean = false;
     isFloat: boolean = false;
+
+    private static isViewportSyncEnabled(): boolean{
+        const extSettings: any = vscode.workspace.getConfiguration().get("conf.settingsEditor.debugSettings");
+        return !!(extSettings && extSettings.prop2);
+    }
+
+    private static isValidViewportPayload(payload: any): boolean{
+        if(!payload || typeof payload !== "object"){
+            return false;
+        }
+
+        return Number.isFinite(payload.scale) && Number.isFinite(payload.offsetX) && Number.isFinite(payload.offsetY);
+    }
+
+    static registerSyncedPanel(panel: vscode.WebviewPanel, groupKey: string): string{
+        MyImage.panelCounter += 1;
+        const panelId = "panel_" + MyImage.panelCounter;
+        MyImage.openedPanels.set(panelId, {panel: panel, groupKey: groupKey});
+
+        panel.onDidDispose(() => {
+            MyImage.openedPanels.delete(panelId);
+        });
+
+        panel.webview.onDidReceiveMessage((message: any) => {
+            if(!MyImage.isViewportSyncEnabled()){
+                return;
+            }
+
+            if(!message || message.type !== "viewportChanged"){
+                return;
+            }
+
+            const senderPanelId = message.panelId;
+            const senderGroupKey = message.groupKey;
+            const payload = message.payload;
+            if(typeof senderPanelId !== "string" || typeof senderGroupKey !== "string"){
+                return;
+            }
+
+            if(!MyImage.isValidViewportPayload(payload)){
+                return;
+            }
+
+            MyImage.openedPanels.forEach((target, targetPanelId) => {
+                if(targetPanelId === senderPanelId){
+                    return;
+                }
+
+                if(target.groupKey !== senderGroupKey){
+                    return;
+                }
+
+                target.panel.webview.postMessage({
+                    type: "applyViewport",
+                    groupKey: senderGroupKey,
+                    payload: payload
+                });
+            });
+        });
+
+        return panelId;
+    }
 
 
     constructor(response: any, folderPath: vscode.Uri, varname: string, varRef: number){
@@ -211,10 +276,13 @@ class MyImage{
 
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
-                        enableScripts: true
+                        enableScripts: true,
+                        retainContextWhenHidden: true
                     });
+                    const syncGroupKey = this.getSyncGroupKey();
+                    const panelId = MyImage.registerSyncedPanel(panel, syncGroupKey);
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true, panelId, syncGroupKey);
                 }else if(viewImage){
                     printToConsole("convert array to opencv image");
                     let imageSrc = cv.matFromArray(this.rows, this.cols, this.type, imageArray);
@@ -234,19 +302,23 @@ class MyImage{
                     this.imageSaved = true;
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
-                        enableScripts: true
+                        enableScripts: true,
+                        retainContextWhenHidden: true
                     });
+                    const syncGroupKey = this.getSyncGroupKey();
+                    const panelId = MyImage.registerSyncedPanel(panel, syncGroupKey);
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false, panelId, syncGroupKey);
                     printToConsole("delete opencv image");
                     imageSrc.delete();
                 }else if(viewMat){
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
-                        enableScripts: true
+                        enableScripts: true,
+                        retainContextWhenHidden: true
                     });
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false, true);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false, true, "", "");
                 }
             }catch(e: any){
                 if('message' in e){
@@ -258,7 +330,11 @@ class MyImage{
         }
     }
 
-    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean, showMatrix: boolean): string{
+    private getSyncGroupKey(): string{
+        return this.rows + "x" + this.cols;
+    }
+
+    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean, showMatrix: boolean, panelId: string, syncGroupKey: string): string{
         let tablesString = "";
 
         if(showMatrix){
@@ -429,6 +505,10 @@ class MyImage{
             <script>
                 (function () {
                     const channels = ${this.numberOfChannels};
+                    const panelId = '${panelId}';
+                    const syncGroupKey = '${syncGroupKey}';
+                    const vscodeApi = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : undefined;
+                    const savedState = vscodeApi ? vscodeApi.getState() : undefined;
                     const image = document.getElementById('mat-image');
                     const stage = document.getElementById('image-stage');
                     const canvas = document.getElementById('pixel-canvas');
@@ -459,6 +539,14 @@ class MyImage{
                     let dragging = false;
                     let dragStartX = 0;
                     let dragStartY = 0;
+                    let applyingRemoteViewport = false;
+                    let pendingSyncTimer = 0;
+                    const hasSavedViewport = !!(savedState && Number.isFinite(savedState.scale) && Number.isFinite(savedState.offsetX) && Number.isFinite(savedState.offsetY));
+                    if (hasSavedViewport) {
+                        scale = savedState.scale;
+                        offsetX = savedState.offsetX;
+                        offsetY = savedState.offsetY;
+                    }
 
                     function clampOffsets() {
                         const stageRect = stage.getBoundingClientRect();
@@ -555,13 +643,63 @@ class MyImage{
                         }
                     }
 
-                    function updateTransform() {
+                    function sendViewportToExtension() {
+                        if (!vscodeApi || !panelId || !syncGroupKey) {
+                            return;
+                        }
+
+                        if (applyingRemoteViewport) {
+                            return;
+                        }
+
+                        vscodeApi.postMessage({
+                            type: 'viewportChanged',
+                            panelId: panelId,
+                            groupKey: syncGroupKey,
+                            payload: {
+                                scale: scale,
+                                offsetX: offsetX,
+                                offsetY: offsetY
+                            }
+                        });
+                    }
+
+                    function persistViewportState() {
+                        if (!vscodeApi) {
+                            return;
+                        }
+
+                        vscodeApi.setState({
+                            scale: scale,
+                            offsetX: offsetX,
+                            offsetY: offsetY
+                        });
+                    }
+
+                    function scheduleViewportSync() {
+                        if (pendingSyncTimer) {
+                            clearTimeout(pendingSyncTimer);
+                        }
+
+                        pendingSyncTimer = setTimeout(function () {
+                            pendingSyncTimer = 0;
+                            sendViewportToExtension();
+                        }, 16);
+                    }
+
+                    function updateTransform(emitSync) {
+                        const shouldEmitSync = emitSync !== false;
                         clampOffsets();
                         image.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
                         if (zoomLabel) {
                             zoomLabel.textContent = Math.round(scale * 100) + '%';
                         }
                         renderMatrixOverlay();
+                        persistViewportState();
+
+                        if (shouldEmitSync) {
+                            scheduleViewportSync();
+                        }
                     }
 
                     function fitImageToStage() {
@@ -592,7 +730,7 @@ class MyImage{
                         scale = clampedScale;
                         offsetX = centerX - imageX * scale;
                         offsetY = centerY - imageY * scale;
-                        updateTransform();
+                        updateTransform(true);
                     }
 
                     function showPixelValue(event) {
@@ -630,12 +768,40 @@ class MyImage{
                         canvas.height = image.naturalHeight;
                         ctx.drawImage(image, 0, 0);
                         resizeOverlayCanvas();
-                        fitImageToStage();
+                        if (hasSavedViewport) {
+                            scale = Math.max(minScale, Math.min(maxScale, scale));
+                            updateTransform(false);
+                        } else {
+                            fitImageToStage();
+                        }
                     });
 
                     window.addEventListener('resize', function () {
                         resizeOverlayCanvas();
-                        fitImageToStage();
+                        updateTransform(false);
+                    });
+
+                    window.addEventListener('message', function (event) {
+                        const message = event.data;
+                        if (!message || message.type !== 'applyViewport') {
+                            return;
+                        }
+
+                        if (message.groupKey !== syncGroupKey) {
+                            return;
+                        }
+
+                        const payload = message.payload;
+                        if (!payload || !Number.isFinite(payload.scale) || !Number.isFinite(payload.offsetX) || !Number.isFinite(payload.offsetY)) {
+                            return;
+                        }
+
+                        applyingRemoteViewport = true;
+                        scale = Math.max(minScale, Math.min(maxScale, payload.scale));
+                        offsetX = payload.offsetX;
+                        offsetY = payload.offsetY;
+                        updateTransform(false);
+                        applyingRemoteViewport = false;
                     });
 
                     if (zoomInBtn) {
@@ -684,7 +850,7 @@ class MyImage{
                         dragStartY = event.clientY;
                         offsetX += dx;
                         offsetY += dy;
-                        updateTransform();
+                        updateTransform(true);
                     });
 
                     window.addEventListener('mouseup', function () {

@@ -76,11 +76,16 @@
               "prop1":{
                 "type": "boolean",
                 "description": "Print debugging text to debug console"
+              },
+              "prop2":{
+                "type": "boolean",
+                "description": "Sync zoom and pan between Show Image panels with the same image size"
               }
             },
             "additionalProperties": false,
             "default":{
-              "prop1": false
+              "prop1": false,
+              "prop2": true
             }
           }
         }
