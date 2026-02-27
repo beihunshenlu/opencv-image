@@ -288,6 +288,7 @@ class MyImage{
             </div>
             <div class="image-stage" id="image-stage">
                 <img id="mat-image" src="${imgUri}"/>
+                <canvas id="matrix-overlay"></canvas>
             </div>`;
         }
 
@@ -336,6 +337,15 @@ class MyImage{
                     image-rendering: -moz-crisp-edges;
                     image-rendering: pixelated;
                     image-rendering: crisp-edges;
+                }
+                #matrix-overlay {
+                    position: absolute;
+                    top: 0;
+                    left: 0;
+                    width: 100%;
+                    height: 100%;
+                    display: none;
+                    pointer-events: none;
                 }
                 .zoom-toolbar {
                     display: flex;
@@ -422,24 +432,27 @@ class MyImage{
                     const image = document.getElementById('mat-image');
                     const stage = document.getElementById('image-stage');
                     const canvas = document.getElementById('pixel-canvas');
+                    const matrixOverlay = document.getElementById('matrix-overlay');
                     const footer = document.getElementById('pixel-value');
                     const zoomInBtn = document.getElementById('zoom-in');
                     const zoomOutBtn = document.getElementById('zoom-out');
                     const zoomResetBtn = document.getElementById('zoom-reset');
                     const zoomLabel = document.getElementById('zoom-label');
 
-                    if (!image || !stage || !canvas || !footer) {
+                    if (!image || !stage || !canvas || !matrixOverlay || !footer) {
                         return;
                     }
 
                     const ctx = canvas.getContext('2d');
-                    if (!ctx) {
+                    const overlayCtx = matrixOverlay.getContext('2d');
+                    if (!ctx || !overlayCtx) {
                         return;
                     }
 
                     let scale = 1;
                     const minScale = 0.1;
-                    const maxScale = 70;
+                    const maxScale = 80;
+                    const matrixModeScale = 60;
                     const step = 0.1;
                     let offsetX = 0;
                     let offsetY = 0;
@@ -469,12 +482,86 @@ class MyImage{
                         }
                     }
 
+                    function resizeOverlayCanvas() {
+                        const stageRect = stage.getBoundingClientRect();
+                        const width = Math.max(1, Math.floor(stageRect.width));
+                        const height = Math.max(1, Math.floor(stageRect.height));
+                        const dpr = window.devicePixelRatio || 1;
+                        const targetWidth = Math.floor(width * dpr);
+                        const targetHeight = Math.floor(height * dpr);
+
+                        if (matrixOverlay.width !== targetWidth || matrixOverlay.height !== targetHeight) {
+                            matrixOverlay.width = targetWidth;
+                            matrixOverlay.height = targetHeight;
+                            matrixOverlay.style.width = width + 'px';
+                            matrixOverlay.style.height = height + 'px';
+                        }
+
+                        overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    }
+
+                    function getCellText(pixel) {
+                        if (channels === 1) {
+                            return '' + pixel[0];
+                        }
+                        return pixel[0] + ',' + pixel[1] + ',' + pixel[2];
+                    }
+
+                    function getCellTextColor(pixel) {
+                        const luminance = 0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2];
+                        return luminance > 140 ? '#111111' : '#f5f5f5';
+                    }
+
+                    function renderMatrixOverlay() {
+                        const matrixMode = scale >= matrixModeScale;
+                        if (!matrixMode) {
+                            matrixOverlay.style.display = 'none';
+                            image.style.visibility = 'visible';
+                            return;
+                        }
+
+                        resizeOverlayCanvas();
+                        matrixOverlay.style.display = 'block';
+                        image.style.visibility = 'hidden';
+
+                        const stageRect = stage.getBoundingClientRect();
+                        overlayCtx.clearRect(0, 0, stageRect.width, stageRect.height);
+
+                        const startX = Math.max(0, Math.floor((-offsetX) / scale));
+                        const endX = Math.min(image.naturalWidth - 1, Math.ceil((stageRect.width - offsetX) / scale));
+                        const startY = Math.max(0, Math.floor((-offsetY) / scale));
+                        const endY = Math.min(image.naturalHeight - 1, Math.ceil((stageRect.height - offsetY) / scale));
+
+                        const fontSize = Math.max(8, Math.min(24, Math.floor(scale / (channels === 1 ? 2.2 : 5.2))));
+                        overlayCtx.textAlign = 'center';
+                        overlayCtx.textBaseline = 'middle';
+                        overlayCtx.font = '600 ' + fontSize + 'px sans-serif';
+
+                        for (let y = startY; y <= endY; y++) {
+                            for (let x = startX; x <= endX; x++) {
+                                const pixel = ctx.getImageData(x, y, 1, 1).data;
+                                const cellX = offsetX + x * scale;
+                                const cellY = offsetY + y * scale;
+
+                                overlayCtx.fillStyle = 'rgb(' + pixel[0] + ',' + pixel[1] + ',' + pixel[2] + ')';
+                                overlayCtx.fillRect(cellX, cellY, scale, scale);
+
+                                overlayCtx.strokeStyle = 'rgba(0,0,0,0.28)';
+                                overlayCtx.strokeRect(cellX, cellY, scale, scale);
+
+                                overlayCtx.fillStyle = getCellTextColor(pixel);
+                                overlayCtx.fillText(getCellText(pixel), cellX + scale / 2, cellY + scale / 2);
+                            }
+                        }
+                    }
+
                     function updateTransform() {
                         clampOffsets();
                         image.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
                         if (zoomLabel) {
                             zoomLabel.textContent = Math.round(scale * 100) + '%';
                         }
+                        renderMatrixOverlay();
                     }
 
                     function fitImageToStage() {
@@ -542,10 +629,12 @@ class MyImage{
                         canvas.width = image.naturalWidth;
                         canvas.height = image.naturalHeight;
                         ctx.drawImage(image, 0, 0);
+                        resizeOverlayCanvas();
                         fitImageToStage();
                     });
 
                     window.addEventListener('resize', function () {
+                        resizeOverlayCanvas();
                         fitImageToStage();
                     });
 
