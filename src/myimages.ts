@@ -69,6 +69,7 @@ export class MyImagesHandler{
 class MyImage{
     private static openedPanels: Map<string, {panel: vscode.WebviewPanel, groupKey: string}> = new Map<string, {panel: vscode.WebviewPanel, groupKey: string}>();
     private static panelCounter: number = 0;
+    private static globalSyncEnabled: boolean = false;
 
     type: any = cv.CV_8U;
     flags: number = 0;
@@ -85,11 +86,6 @@ class MyImage{
     elementSize: number = 0;
     signed: boolean = false;
     isFloat: boolean = false;
-
-    private static isViewportSyncEnabled(): boolean{
-        const extSettings: any = vscode.workspace.getConfiguration().get("conf.settingsEditor.debugSettings");
-        return !!(extSettings && extSettings.prop2);
-    }
 
     private static isValidViewportPayload(payload: any): boolean{
         if(!payload || typeof payload !== "object"){
@@ -109,11 +105,26 @@ class MyImage{
         });
 
         panel.webview.onDidReceiveMessage((message: any) => {
-            if(!MyImage.isViewportSyncEnabled()){
+            if(message && message.type === "syncStateChanged"){
+                if(typeof message.enabled !== "boolean"){
+                    return;
+                }
+
+                MyImage.globalSyncEnabled = message.enabled;
+                MyImage.openedPanels.forEach((target) => {
+                    target.panel.webview.postMessage({
+                        type: "applyGlobalSyncState",
+                        enabled: MyImage.globalSyncEnabled
+                    });
+                });
                 return;
             }
 
             if(!message || message.type !== "viewportChanged"){
+                return;
+            }
+
+            if(!MyImage.globalSyncEnabled){
                 return;
             }
 
@@ -282,7 +293,7 @@ class MyImage{
                     const syncGroupKey = this.getSyncGroupKey();
                     const panelId = MyImage.registerSyncedPanel(panel, syncGroupKey);
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true, panelId, syncGroupKey);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true, panelId, syncGroupKey, MyImage.globalSyncEnabled);
                 }else if(viewImage){
                     printToConsole("convert array to opencv image");
                     let imageSrc = cv.matFromArray(this.rows, this.cols, this.type, imageArray);
@@ -308,7 +319,7 @@ class MyImage{
                     const syncGroupKey = this.getSyncGroupKey();
                     const panelId = MyImage.registerSyncedPanel(panel, syncGroupKey);
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false, panelId, syncGroupKey);
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false, panelId, syncGroupKey, MyImage.globalSyncEnabled);
                     printToConsole("delete opencv image");
                     imageSrc.delete();
                 }else if(viewMat){
@@ -318,7 +329,7 @@ class MyImage{
                         retainContextWhenHidden: true
                     });
                     printToConsole("Setting HTML to webview");
-                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false, true, "", "");
+                    panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, false, true, "", "", MyImage.globalSyncEnabled);
                 }
             }catch(e: any){
                 if('message' in e){
@@ -334,7 +345,7 @@ class MyImage{
         return this.rows + "x" + this.cols;
     }
 
-    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean, showMatrix: boolean, panelId: string, syncGroupKey: string): string{
+    private getHtml(imgUri: vscode.Uri, dataBuffer: number[], showImage: boolean, showMatrix: boolean, panelId: string, syncGroupKey: string, initialGlobalSyncEnabled: boolean): string{
         let tablesString = "";
 
         if(showMatrix){
@@ -360,6 +371,7 @@ class MyImage{
                 <button id="zoom-out" type="button">-</button>
                 <button id="zoom-in" type="button">+</button>
                 <button id="zoom-reset" type="button">Reset</button>
+                <button id="sync-toggle" type="button" aria-pressed="false">Sync Off</button>
                 <span id="zoom-label">100%</span>
             </div>
             <div class="image-stage" id="image-stage">
@@ -436,6 +448,11 @@ class MyImage{
                     padding: 2px 8px;
                     cursor: pointer;
                 }
+                #sync-toggle.sync-on {
+                    background: var(--vscode-button-secondaryBackground);
+                    color: var(--vscode-button-secondaryForeground);
+                    border-color: var(--vscode-focusBorder);
+                }
                 .zoom-toolbar span {
                     min-width: 56px;
                 }
@@ -507,6 +524,7 @@ class MyImage{
                     const channels = ${this.numberOfChannels};
                     const panelId = '${panelId}';
                     const syncGroupKey = '${syncGroupKey}';
+                    const initialGlobalSyncEnabled = ${initialGlobalSyncEnabled ? "true" : "false"};
                     const vscodeApi = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : undefined;
                     const savedState = vscodeApi ? vscodeApi.getState() : undefined;
                     const image = document.getElementById('mat-image');
@@ -517,6 +535,7 @@ class MyImage{
                     const zoomInBtn = document.getElementById('zoom-in');
                     const zoomOutBtn = document.getElementById('zoom-out');
                     const zoomResetBtn = document.getElementById('zoom-reset');
+                    const syncToggleBtn = document.getElementById('sync-toggle');
                     const zoomLabel = document.getElementById('zoom-label');
 
                     if (!image || !stage || !canvas || !matrixOverlay || !footer) {
@@ -541,11 +560,28 @@ class MyImage{
                     let dragStartY = 0;
                     let applyingRemoteViewport = false;
                     let pendingSyncTimer = 0;
+                    let syncEnabled = initialGlobalSyncEnabled;
                     const hasSavedViewport = !!(savedState && Number.isFinite(savedState.scale) && Number.isFinite(savedState.offsetX) && Number.isFinite(savedState.offsetY));
                     if (hasSavedViewport) {
                         scale = savedState.scale;
                         offsetX = savedState.offsetX;
                         offsetY = savedState.offsetY;
+                    }
+
+                    function updateSyncToggleUi() {
+                        if (!syncToggleBtn) {
+                            return;
+                        }
+
+                        if (syncEnabled) {
+                            syncToggleBtn.classList.add('sync-on');
+                            syncToggleBtn.setAttribute('aria-pressed', 'true');
+                            syncToggleBtn.textContent = 'Sync On';
+                        } else {
+                            syncToggleBtn.classList.remove('sync-on');
+                            syncToggleBtn.setAttribute('aria-pressed', 'false');
+                            syncToggleBtn.textContent = 'Sync Off';
+                        }
                     }
 
                     function clampOffsets() {
@@ -648,6 +684,10 @@ class MyImage{
                             return;
                         }
 
+                        if (!syncEnabled) {
+                            return;
+                        }
+
                         if (applyingRemoteViewport) {
                             return;
                         }
@@ -662,6 +702,27 @@ class MyImage{
                                 offsetY: offsetY
                             }
                         });
+                    }
+
+                    function sendGlobalSyncStateToExtension() {
+                        if (!vscodeApi) {
+                            return;
+                        }
+
+                        vscodeApi.postMessage({
+                            type: 'syncStateChanged',
+                            enabled: syncEnabled
+                        });
+                    }
+
+                    function setSyncEnabled(nextEnabled, notifyExtension) {
+                        syncEnabled = !!nextEnabled;
+                        updateSyncToggleUi();
+                        persistViewportState();
+
+                        if (notifyExtension) {
+                            sendGlobalSyncStateToExtension();
+                        }
                     }
 
                     function persistViewportState() {
@@ -783,6 +844,15 @@ class MyImage{
 
                     window.addEventListener('message', function (event) {
                         const message = event.data;
+                        if (message && message.type === 'applyGlobalSyncState') {
+                            if (typeof message.enabled !== 'boolean') {
+                                return;
+                            }
+
+                            setSyncEnabled(message.enabled, false);
+                            return;
+                        }
+
                         if (!message || message.type !== 'applyViewport') {
                             return;
                         }
@@ -793,6 +863,10 @@ class MyImage{
 
                         const payload = message.payload;
                         if (!payload || !Number.isFinite(payload.scale) || !Number.isFinite(payload.offsetX) || !Number.isFinite(payload.offsetY)) {
+                            return;
+                        }
+
+                        if (!syncEnabled) {
                             return;
                         }
 
@@ -819,6 +893,16 @@ class MyImage{
                             fitImageToStage();
                         });
                     }
+                    if (syncToggleBtn) {
+                        syncToggleBtn.addEventListener('click', function () {
+                            setSyncEnabled(!syncEnabled, true);
+                            if (syncEnabled) {
+                                sendViewportToExtension();
+                            }
+                        });
+                    }
+
+                    updateSyncToggleUi();
 
                     stage.addEventListener('wheel', function (event) {
                         event.preventDefault();

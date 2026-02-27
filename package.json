@@ -2,7 +2,7 @@
   "name": "opencv-image",
   "displayName": "OpenCV C++ Image",
   "description": "This is a simple extension to display opencv images while c++ debugging.",
-  "version": "0.2.1",
+  "version": "0.1.2",
   "publisher": "SimpleToolsDev",
   "icon": "logo.png",
   "repository": {
@@ -76,16 +76,11 @@
               "prop1":{
                 "type": "boolean",
                 "description": "Print debugging text to debug console"
-              },
-              "prop2":{
-                "type": "boolean",
-                "description": "Sync zoom and pan between Show Image panels with the same image size"
               }
             },
             "additionalProperties": false,
             "default":{
-              "prop1": false,
-              "prop2": true
+              "prop1": false
             }
           }
         }
