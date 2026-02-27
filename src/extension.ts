@@ -61,36 +61,6 @@ export function activate(context: vscode.ExtensionContext) {
 			await handler.addImage(varName, varRef, true, false);
 		});
 	
-		let variableCmd2 = vscode.commands.registerCommand('opencv-image.imageandmatrix', async (variableObject) =>{
-			const info = getDebugVariableInfo(variableObject);
-			if(!info){
-				return;
-			}
-
-			const varName = info.varName;
-			const varRef = info.varRef;
-			printToConsole("You clicked show image and matrix on variable: " + varName);
-			printToConsole("Start adding " + varName + "to images list");
-
-			const handler = await getImagesHandler();
-			await handler.addImage(varName, varRef, true, true);
-		});
-	
-		let variableCmd3 = vscode.commands.registerCommand('opencv-image.matrix', async (variableObject) =>{
-			const info = getDebugVariableInfo(variableObject);
-			if(!info){
-				return;
-			}
-
-			const varName = info.varName;
-			const varRef = info.varRef;
-			printToConsole("You clicked show matrix on variable: " + varName);
-			printToConsole("Start adding " + varName + "to images list");
-
-			const handler = await getImagesHandler();
-			await handler.addImage(varName, varRef, false, true);
-		});
-	
 		let endDebugDisposable = vscode.debug.onDidTerminateDebugSession(async () => {
 			printToConsole("Ending debug session");
 			if(imagesHandler){
@@ -99,8 +69,6 @@ export function activate(context: vscode.ExtensionContext) {
 		});
 	
 		context.subscriptions.push(variableCmd);
-		context.subscriptions.push(variableCmd2);
-		context.subscriptions.push(variableCmd3);
 		context.subscriptions.push(endDebugDisposable);
 	}catch{
 		vscode.window.showErrorMessage("Couldnt activate Extension");

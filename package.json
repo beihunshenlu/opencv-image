@@ -23,9 +23,7 @@
   ],
   "activationEvents": [
     "onDebug",
-    "onCommand:opencv-image.image",
-    "onCommand:opencv-image.imageandmatrix",
-    "onCommand:opencv-image.matrix"
+    "onCommand:opencv-image.image"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -33,16 +31,6 @@
       {
         "command": "opencv-image.image",
         "title": "Show Image"
-      },
-      {
-        "command": "opencv-image.imageandmatrix",
-        "title": "Show Image & Matrix",
-        "enablement": "inDebugMode"
-      },
-      {
-        "command": "opencv-image.matrix",
-        "title": "Show Matrix",
-        "enablement": "inDebugMode"
       }
     ],
     "menus": {
@@ -50,16 +38,6 @@
         {
           "when": "inDebugMode",
           "command": "opencv-image.image",
-          "group": "3_compare"
-        },
-        {
-          "when": "inDebugMode",
-          "command": "opencv-image.imageandmatrix",
-          "group": "3_compare"
-        },
-        {
-          "when": "inDebugMode",
-          "command": "opencv-image.matrix",
           "group": "3_compare"
         }
       ]
