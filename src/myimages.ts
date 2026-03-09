@@ -490,6 +490,7 @@ class MyImage{
             <script>
                 (function () {
                     const channels = ${this.numberOfChannels};
+                    const rawData = ${JSON.stringify(dataBuffer)};
                     const panelId = '${panelId}';
                     const syncGroupKey = '${syncGroupKey}';
                     const initialGlobalSyncEnabled = ${initialGlobalSyncEnabled ? "true" : "false"};
@@ -592,11 +593,56 @@ class MyImage{
                         overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
                     }
 
-                    function getCellText(pixel) {
-                        if (channels === 1) {
-                            return '' + pixel[0];
+                    function getRawPixel(x, y) {
+                        const start = (y * image.naturalWidth + x) * channels;
+                        const pixel = [];
+                        for (let channel = 0; channel < channels; channel++) {
+                            pixel.push(rawData[start + channel]);
                         }
-                        return pixel[0] + ',' + pixel[1] + ',' + pixel[2];
+                        return pixel;
+                    }
+
+                    function formatRawValue(value) {
+                        if (typeof value !== 'number') {
+                            return '' + value;
+                        }
+
+                        if (!Number.isFinite(value)) {
+                            return '' + value;
+                        }
+
+                        if (Number.isInteger(value)) {
+                            return '' + value;
+                        }
+
+                        const abs = Math.abs(value);
+                        if ((abs > 0 && abs < 0.0001) || abs >= 1000000) {
+                            return value.toExponential(6);
+                        }
+
+                        return value.toFixed(6).replace(/\.?0+$/, '');
+                    }
+
+                    function formatOverlayValue(value) {
+                        if (typeof value !== 'number') {
+                            return '' + value;
+                        }
+
+                        if (!Number.isFinite(value)) {
+                            return '' + value;
+                        }
+
+                        if (Number.isInteger(value)) {
+                            return '' + value;
+                        }
+
+                        return value.toFixed(4);
+                    }
+
+                    function getCellText(rawPixel) {
+                        return rawPixel.map(function (value) {
+                            return formatOverlayValue(value);
+                        }).join(',');
                     }
 
                     function getCellTextColor(pixel) {
@@ -625,24 +671,32 @@ class MyImage{
                         const endY = Math.min(image.naturalHeight - 1, Math.ceil((stageRect.height - offsetY) / scale));
 
                         const fontSize = Math.max(8, Math.min(24, Math.floor(scale / (channels === 1 ? 2.2 : 5.2))));
+                        const textPadding = Math.max(2, Math.floor(scale * 0.08));
+                        const textMaxWidth = Math.max(1, scale - textPadding * 2);
                         overlayCtx.textAlign = 'center';
                         overlayCtx.textBaseline = 'middle';
                         overlayCtx.font = '600 ' + fontSize + 'px sans-serif';
 
                         for (let y = startY; y <= endY; y++) {
                             for (let x = startX; x <= endX; x++) {
-                                const pixel = ctx.getImageData(x, y, 1, 1).data;
+                                const displayPixel = ctx.getImageData(x, y, 1, 1).data;
+                                const rawPixel = getRawPixel(x, y);
                                 const cellX = offsetX + x * scale;
                                 const cellY = offsetY + y * scale;
 
-                                overlayCtx.fillStyle = 'rgb(' + pixel[0] + ',' + pixel[1] + ',' + pixel[2] + ')';
+                                overlayCtx.fillStyle = 'rgb(' + displayPixel[0] + ',' + displayPixel[1] + ',' + displayPixel[2] + ')';
                                 overlayCtx.fillRect(cellX, cellY, scale, scale);
 
                                 overlayCtx.strokeStyle = 'rgba(0,0,0,0.28)';
                                 overlayCtx.strokeRect(cellX, cellY, scale, scale);
 
-                                overlayCtx.fillStyle = getCellTextColor(pixel);
-                                overlayCtx.fillText(getCellText(pixel), cellX + scale / 2, cellY + scale / 2);
+                                overlayCtx.save();
+                                overlayCtx.beginPath();
+                                overlayCtx.rect(cellX + 1, cellY + 1, Math.max(1, scale - 2), Math.max(1, scale - 2));
+                                overlayCtx.clip();
+                                overlayCtx.fillStyle = getCellTextColor(displayPixel);
+                                overlayCtx.fillText(getCellText(rawPixel), cellX + scale / 2, cellY + scale / 2, textMaxWidth);
+                                overlayCtx.restore();
                             }
                         }
                     }
@@ -737,7 +791,8 @@ class MyImage{
                             return;
                         }
 
-                        const fitScale = Math.min(stageRect.width / image.naturalWidth, stageRect.height / image.naturalHeight, 1);
+                        // Allow upscaling tiny images to fit the viewport, then clamp by maxScale.
+                        const fitScale = Math.min(stageRect.width / image.naturalWidth, stageRect.height / image.naturalHeight);
                         scale = Math.max(minScale, Math.min(maxScale, fitScale));
                         offsetX = (stageRect.width - image.naturalWidth * scale) / 2;
                         offsetY = (stageRect.height - image.naturalHeight * scale) / 2;
@@ -778,14 +833,11 @@ class MyImage{
                             return;
                         }
 
-                        const pixel = ctx.getImageData(x, y, 1, 1).data;
-                        if (channels === 1) {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') Gray: ' + pixel[0];
-                        } else if (channels === 3) {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGB: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2];
-                        } else {
-                            footer.textContent = 'Pixel (' + x + ', ' + y + ') RGBA: ' + pixel[0] + ', ' + pixel[1] + ', ' + pixel[2] + ', ' + pixel[3];
-                        }
+                        const rawPixel = getRawPixel(x, y);
+                        const values = rawPixel.map(function (value) {
+                            return formatRawValue(value);
+                        }).join(', ');
+                        footer.textContent = 'Pixel (' + x + ', ' + y + ') Raw: ' + values;
                     }
 
                     image.addEventListener('dragstart', function (event) {
