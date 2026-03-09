@@ -266,24 +266,8 @@ class MyImage{
                 
     
                 if(viewImage && viewMat){
-                    printToConsole("convert array to opencv image");
-                    let imageSrc = cv.matFromArray(this.rows, this.cols, this.type, imageArray);
-                    if(this.numberOfChannels === 1){
-                        printToConsole("convert image to RGB from gray");
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_GRAY2RGB);
-                    }
-
-                    if(this.numberOfChannels === 3){
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_BGR2RGB);
-                    }else if(this .numberOfChannels === 4){
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_BGRA2RGBA);
-                    }
-
-                    printToConsole("Setting opencv image to jimp");
-                    new Jimp({width: this.cols, height: this.rows, data: Buffer.from(imageSrc.data)}).write(this.imagePath.fsPath);
-                    printToConsole("delete opencv image");
-                    imageSrc.delete();
-                    this.imageSaved = true;
+                    printToConsole("convert array to preview image");
+                    await this.saveDisplayImage(imageArray);
 
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
@@ -295,22 +279,8 @@ class MyImage{
                     printToConsole("Setting HTML to webview");
                     panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, true, panelId, syncGroupKey, MyImage.globalSyncEnabled);
                 }else if(viewImage){
-                    printToConsole("convert array to opencv image");
-                    let imageSrc = cv.matFromArray(this.rows, this.cols, this.type, imageArray);
-                    if(this.numberOfChannels === 1){
-                        printToConsole("convert image to RGB from gray");
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_GRAY2RGB);
-                    }
-
-                    if(this.numberOfChannels === 3){
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_BGR2RGB);
-                    }else if(this .numberOfChannels === 4){
-                        cv.cvtColor(imageSrc, imageSrc, cv.COLOR_BGRA2RGBA);
-                    }
-
-                    printToConsole("Setting opencv image to jimp");
-                    new Jimp({width: this.cols, height: this.rows, data: Buffer.from(imageSrc.data)}).write(this.imagePath.fsPath);
-                    this.imageSaved = true;
+                    printToConsole("convert array to preview image");
+                    await this.saveDisplayImage(imageArray);
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
                         enableScripts: true,
@@ -320,8 +290,6 @@ class MyImage{
                     const panelId = MyImage.registerSyncedPanel(panel, syncGroupKey);
                     printToConsole("Setting HTML to webview");
                     panel.webview.html = this.getHtml(panel.webview.asWebviewUri(this.imagePath), imageArray, true, false, panelId, syncGroupKey, MyImage.globalSyncEnabled);
-                    printToConsole("delete opencv image");
-                    imageSrc.delete();
                 }else if(viewMat){
                     printToConsole("Create HTML webview");
                     const panel = vscode.window.createWebviewPanel("imageMat", this.variableName, vscode.ViewColumn.Two, {
@@ -960,6 +928,131 @@ class MyImage{
         </html>`;
 
         return result;
+    }
+
+    private async saveDisplayImage(dataBuffer: number[]): Promise<void>{
+        const rgbaBuffer = this.createRgbaBufferForPreview(dataBuffer);
+        const image = new Jimp({width: this.cols, height: this.rows, data: rgbaBuffer});
+        await image.writeAsync(this.imagePath.fsPath);
+        this.imageSaved = true;
+    }
+
+    private createRgbaBufferForPreview(dataBuffer: number[]): Buffer{
+        const pixelCount = this.rows*this.cols;
+        const channels = this.numberOfChannels;
+        const normalized = this.normalizeImageDataForPreview(dataBuffer);
+        const rgbaBuffer = Buffer.alloc(pixelCount*4);
+
+        for(let i = 0; i < pixelCount; i++){
+            const srcIndex = i*channels;
+            const dstIndex = i*4;
+            const c0 = normalized[srcIndex] ?? 0;
+            const c1 = normalized[srcIndex + 1] ?? 0;
+            const c2 = normalized[srcIndex + 2] ?? 0;
+            const c3 = normalized[srcIndex + 3] ?? 255;
+
+            if(channels === 1){
+                rgbaBuffer[dstIndex] = c0;
+                rgbaBuffer[dstIndex + 1] = c0;
+                rgbaBuffer[dstIndex + 2] = c0;
+                rgbaBuffer[dstIndex + 3] = 255;
+            }else if(channels === 2){
+                rgbaBuffer[dstIndex] = c0;
+                rgbaBuffer[dstIndex + 1] = c0;
+                rgbaBuffer[dstIndex + 2] = c0;
+                rgbaBuffer[dstIndex + 3] = c1;
+            }else if(channels === 3){
+                rgbaBuffer[dstIndex] = c2;
+                rgbaBuffer[dstIndex + 1] = c1;
+                rgbaBuffer[dstIndex + 2] = c0;
+                rgbaBuffer[dstIndex + 3] = 255;
+            }else{
+                rgbaBuffer[dstIndex] = c2;
+                rgbaBuffer[dstIndex + 1] = c1;
+                rgbaBuffer[dstIndex + 2] = c0;
+                rgbaBuffer[dstIndex + 3] = c3;
+            }
+        }
+
+        return rgbaBuffer;
+    }
+
+    private normalizeImageDataForPreview(dataBuffer: number[]): Uint8Array{
+        const channels = this.numberOfChannels;
+        const expectedLength = this.rows*this.cols*channels;
+        const normalized = new Uint8Array(expectedLength);
+
+        if(channels <= 0 || expectedLength <= 0){
+            return normalized;
+        }
+
+        const shouldNormalize = this.isFloat || this.signed || this.elementSize > 1;
+        if(!shouldNormalize){
+            for(let i = 0; i < expectedLength; i++){
+                normalized[i] = this.clampToByte(dataBuffer[i]);
+            }
+            return normalized;
+        }
+
+        const channelMin = new Array<number>(channels).fill(Number.POSITIVE_INFINITY);
+        const channelMax = new Array<number>(channels).fill(Number.NEGATIVE_INFINITY);
+
+        for(let i = 0; i < expectedLength; i += channels){
+            for(let channel = 0; channel < channels; channel++){
+                const value = dataBuffer[i + channel];
+                if(!Number.isFinite(value)){
+                    continue;
+                }
+                if(value < channelMin[channel]){
+                    channelMin[channel] = value;
+                }
+                if(value > channelMax[channel]){
+                    channelMax[channel] = value;
+                }
+            }
+        }
+
+        for(let channel = 0; channel < channels; channel++){
+            if(!Number.isFinite(channelMin[channel]) || !Number.isFinite(channelMax[channel])){
+                channelMin[channel] = 0;
+                channelMax[channel] = 0;
+            }
+        }
+
+        const floatUnitRange = this.isFloat
+            && channelMin.every((value) => value >= 0)
+            && channelMax.every((value) => value <= 1);
+
+        for(let i = 0; i < expectedLength; i += channels){
+            for(let channel = 0; channel < channels; channel++){
+                const value = dataBuffer[i + channel];
+                const finiteValue = Number.isFinite(value) ? value : 0;
+                let mapped = 0;
+
+                if(floatUnitRange){
+                    mapped = finiteValue*255;
+                }else{
+                    const range = channelMax[channel] - channelMin[channel];
+                    mapped = range > 0 ? ((finiteValue - channelMin[channel])*255)/range : finiteValue;
+                }
+
+                normalized[i + channel] = this.clampToByte(mapped);
+            }
+        }
+
+        return normalized;
+    }
+
+    private clampToByte(value: number): number{
+        if(!Number.isFinite(value) || value <= 0){
+            return 0;
+        }
+
+        if(value >= 255){
+            return 255;
+        }
+
+        return Math.round(value);
     }
 
 
