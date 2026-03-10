@@ -1,4 +1,9 @@
 # What's New?
+## 0.3.2
+
+Feautres Added:
+- 支持浮点类型cv::Mat的查看
+## 0.3.1
 
 ## 0.3.0
 
