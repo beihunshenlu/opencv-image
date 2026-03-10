@@ -3,7 +3,7 @@
   "displayName": "OpenCV C++ Image",
   "description": "This is a simple extension to display opencv images while c++ debugging.",
   "version": "0.3.3",
-  "publisher": "zhu-local",
+  "publisher": "zhu",
   "icon": "logo.png",
   "repository": {
     "type": "git",
